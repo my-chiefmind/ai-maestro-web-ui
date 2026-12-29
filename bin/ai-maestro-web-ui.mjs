@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 // The server modules are imported inside the try below: loading them checks the installed
 // @mychiefmind/ai-maestro peer, and a too-old kit must print one clear line, not a stack trace.
-let createServer, DEFAULT_PORT, detectMode, loadConfig, loadDashboardConfig, loadImportedConfig, NO_DASHBOARD_HELP,
+let createServer, ManagedSessions, DEFAULT_PORT, detectMode, loadConfig, loadDashboardConfig, loadImportedConfig, NO_DASHBOARD_HELP,
   addRegistryEntry, initDashboard, removeRegistryEntry, restartArgv,
   hubUrl, ensureStarterPackageJson, hasStartScript, installOnce, nextTimeHint, openCommand, shouldOpenBrowser;
 
@@ -70,6 +70,7 @@ function printList(config) {
 
 try {
   ({ createServer } = await import("../server/index.mjs"));
+  ({ ManagedSessions } = await import("../server/managedSessions.mjs"));
   ({ DEFAULT_PORT, detectMode, loadConfig, loadDashboardConfig, loadImportedConfig, NO_DASHBOARD_HELP } = await import("../server/config.mjs"));
   ({ addRegistryEntry, initDashboard, removeRegistryEntry } = await import("../server/registry.mjs"));
   ({ restartArgv } = await import("../server/selfUpdate.mjs"));
@@ -129,17 +130,33 @@ try {
       if (!install.ok) process.stdout.write(`  npm install failed; this run continues. Fix: ${install.fix}\n`);
     }
   }
+  const managed = new ManagedSessions();
+  // With managed CLI sessions on, a signal first stops them and releases their worktree locks, then
+  // ends the process with that same signal. Off: no handlers, so signals behave as they always did.
+  if (process.env.MAESTRO_MANAGED_SESSIONS === "1") {
+    let ending = false;
+    const signals = ["SIGTERM", "SIGINT", "SIGHUP"];
+    for (const signal of signals) process.on(signal, async () => {
+      if (ending) return;
+      ending = true;
+      await managed.shutdown();
+      for (const name of signals) process.removeAllListeners(name);
+      process.kill(process.pid, signal);
+    });
+  }
   // After a successful self-update: free the port, re-exec this same command (now resolving the
   // freshly installed package), and exit. The page polls /api/config until the new process answers.
   const restart = () => {
+    const stopped = managed.shutdown();
     server.closeAllConnections?.();
-    server.close(() => {
+    server.close(async () => {
+      await stopped;
       spawn(process.execPath, restartArgv(process.execArgv, process.argv),
         { cwd: process.cwd(), stdio: "inherit", env: { ...process.env, AI_MAESTRO_WEB_UI_RESTART_PORT: String(port) }, detached: true }).unref();
       process.exit(0);
     });
   };
-  const server = createServer({ config, generated: config.mode === "import", selfUpdate: { onRestart: restart } });
+  const server = createServer({ config, generated: config.mode === "import", managed, selfUpdate: { onRestart: restart } });
   const LAST_PORT = DEFAULT_PORT + 20;
   // A self-update restart keeps the port the page is polling.
   const restartPort = Number(process.env.AI_MAESTRO_WEB_UI_RESTART_PORT);

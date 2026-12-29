@@ -5,15 +5,18 @@
 
 import { HttpError, send, sendText, readJson, onlyKeys, BODY_LIMIT } from "./http.mjs";
 import {
-  ABSENT_SPEC_VERSION, aiMaestroVersion, applyPlan, archiveTicket, boardPayload,
+  ABSENT_SPEC_VERSION, aiMaestroVersion, applyPlan, archiveTicket, archivePayload, boardPayload,
   createEpic, createTicket, dropTicket, editEpic, editTicket, getBoardVersion,
-  getSpecVersion, listSpecs, readBoard, readBoardEligibility, readPlan, readSpec, setTicketStatus, writeSpec,
+  getSpecVersion, listSpecs, readBoard, readBoardSummary, readBoardEligibility, readPlan, readSpec, setTicketStatus, writeSpec,
   DIMENSIONS, PORTFOLIO_DIMENSIONS, readPortfolioUsage, readUsage, usageCsv,
 } from "./maestro.mjs";
 import { activeBoards, addBoard, assertBoardUsable, assertCanManageProjects, removeBoard, setBoardStatus } from "./config.mjs";
+import { sessionInventory, listProjectSessions, readProjectSession, observeAgentProcesses, listProjectProcesses } from "./sessions.mjs";
+import { sessionsRequestAllowed, savedRequestAllowed } from "./sessionGuard.mjs";
+import { listSaved, readSaved, saveCopy, mutateSaved } from "./savedSessions.mjs";
 import { suggestDirs } from "./dirSuggest.mjs";
 import { latestVersions, runUpdate, updateStatus } from "./selfUpdate.mjs";
-import { docsDir, listDocs, listReports, listRoster, readDoc, readReport, reportsDir, sendAsset } from "./capsuleFiles.mjs";
+import { compareReports, docsDir, listDocs, listReports, listRoster, readDoc, readReport, reportsDir, sendAsset } from "./capsuleFiles.mjs";
 
 const TICKET_CREATE_FIELDS = [
   "id", "name", "desc", "epicId", "status", "priority", "swag", "depends_on", "area",
@@ -150,14 +153,6 @@ function writeBody(body, allowed) {
   return body;
 }
 
-/** @param {any} data */
-function counts(data) {
-  /** @type {Record<string, number>} */
-  const c = {};
-  for (const t of data.tickets ?? []) c[t.status] = (c[t.status] ?? 0) + 1;
-  return c;
-}
-
 /** Stable public project failure text. Never echo filesystem-bearing upstream messages. */
 function publicProjectError(error, project) {
   const err = /** @type {any} */ (error);
@@ -256,6 +251,35 @@ function aggregateProjects(config, names, collect) {
   return { projects, errors, ...rows };
 }
 
+// Separate opt-in: local transcripts are not ordinary project data.
+function sessionsEnabled(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  if (!sessionsRequestAllowed(req)) {
+    throw new HttpError(403, { error: "Local Sessions is disabled or the request is not local and authorized. Start the local server with MAESTRO_SESSIONS=1 to opt in." });
+  }
+}
+function savedEnabled(req, res) {
+  sessionsEnabled(req, res);
+  if (!savedRequestAllowed(req)) throw new HttpError(403, {error:"Saved Sessions requires an authenticated local HTTPS gateway and same-origin writes."});
+}
+function managedEnabled(req,res) {
+  savedEnabled(req,res);
+  if(process.env.MAESTRO_MANAGED_SESSIONS!=="1") throw new HttpError(403,{error:"Managed CLI prompts are disabled."});
+}
+/** What the history list could not include; counts only, never names. */
+const historyLimits = (inventory) => ({ unsupportedArchives: inventory.unsupported, unreadableLogs: inventory.unreadable.size, ambiguousSessions: inventory.ambiguous.size, historyIncomplete: inventory.incomplete, historyUnavailable: inventory.unavailable });
+function beforeQuery(req) {
+  const query = new URL(req.url ?? "/", "http://localhost").searchParams;
+  if (![...query.keys()].length) return null;
+  const value = query.get("before") ?? "";
+  if ([...query.keys()].length !== 1 || !/^[1-9]\d{0,14}$/.test(value)) throw new HttpError(400, { error: "Invalid history position." });
+  return Number(value);
+}
+function sessionBoard(config, id) {
+  if (!activeBoards(config).some(b => b.id === id)) throw new HttpError(404, { error: "Project not available." });
+  return boardById(config, id);
+}
+
 async function planWrite(req, res, b) {
   const body = writeBody(await readJson(req), ["operation", "params"]);
   if (typeof body.operation !== "string" || !PLAN_OPERATIONS.has(body.operation)) {
@@ -290,9 +314,84 @@ const ROUTES = [
 
   ["GET", /^\/api\/operations$/, ({ res, config }) => send(res, 200, aggregateOperations(config))],
 
+  ["GET", /^\/api\/sessions\/auth$/, ({ req, res }) => {
+    sessionsEnabled(req, res);
+    send(res, 200, { authenticated: true, message: "Local Sessions access is authorized. Return to the Hub and refresh Sessions." });
+  }],
+  ["GET", /^\/api\/sessions$/, ({ req, res, config }) => {
+    sessionsEnabled(req, res);
+    const inventory = sessionInventory();
+    const snapshot = observeAgentProcesses();
+    send(res, 200, { ...aggregateProjects(config, ["sessions", "processes"], b => ({ sessions: listProjectSessions(b, { inventory, boards: config.boards }), processes: listProjectProcesses(b, snapshot) })), ...historyLimits(inventory), processesAvailable: snapshot.available, savedAvailable: savedRequestAllowed(req), managedAvailable: process.env.MAESTRO_MANAGED_SESSIONS === "1" && savedRequestAllowed(req) });
+  }],
+  ["GET", /^\/api\/boards\/([^/]+)\/sessions$/, ({ req, res, params, config }) => {
+    sessionsEnabled(req, res);
+    const b = sessionBoard(config, params[0]); const snapshot = observeAgentProcesses(); const inventory = sessionInventory();
+    send(res, 200, { sessions: listProjectSessions(b, { inventory, boards: config.boards }), ...historyLimits(inventory), processes: listProjectProcesses(b, snapshot), processesAvailable: snapshot.available, savedAvailable: savedRequestAllowed(req), managedAvailable: process.env.MAESTRO_MANAGED_SESSIONS === "1" && savedRequestAllowed(req) });
+  }],
+  ["GET", /^\/api\/boards\/([^/]+)\/sessions\/([^/]+)$/, async ({ req, res, params, config }) => {
+    sessionsEnabled(req, res);
+    const value = await readProjectSession(sessionBoard(config, params[0]), params[1], { before: beforeQuery(req), boards: config.boards });
+    if (!value) throw new HttpError(404, { error: "Session not found." });
+    send(res, 200, value);
+  }],
+
+  ["GET", /^\/api\/saved-sessions$/, ({req,res,config}) => {
+    savedEnabled(req,res);
+    const result=aggregateProjects(config,["saved","unreadable"], b=>{const value=listSaved(b);return {saved:value.saved, unreadable:value.unreadable?[{count:value.unreadable}]:[]};});
+    result.saved.sort((a,b)=>b.savedAt.localeCompare(a.savedAt)||a.id.localeCompare(b.id));
+    send(res,200,result);
+  }],
+  ["GET", /^\/api\/boards\/([^/]+)\/saved-sessions$/, ({req,res,config,params}) => {
+    savedEnabled(req,res);send(res,200,listSaved(sessionBoard(config,params[0])));
+  }],
+  ["GET", /^\/api\/boards\/([^/]+)\/saved-sessions\/([^/]+)$/, ({req,res,config,params}) => {
+    savedEnabled(req,res);send(res,200,readSaved(sessionBoard(config,params[0]),params[1]));
+  }],
+  ["POST", /^\/api\/boards\/([^/]+)\/saved-sessions$/, async ({req,res,config,params}) => {
+    savedEnabled(req,res);const body=onlyKeys(await readJson(req,8192),["sessionId"],"saved copy");
+    const result=await saveCopy(sessionBoard(config,params[0]),body.sessionId,config.boards);send(res,result.created?201:200,result);
+  }],
+  ["DELETE", /^\/api\/boards\/([^/]+)\/saved-sessions\/([^/]+)$/, async ({req,res,config,params}) => {
+    savedEnabled(req,res);const body=onlyKeys(await readJson(req,8192),["expectVersion"],"delete saved copy");
+    send(res,200,mutateSaved(sessionBoard(config,params[0]),params[1],"delete-copy",body));
+  }],
+  ["POST", /^\/api\/boards\/([^/]+)\/saved-sessions\/([^/]+)\/comments$/, async ({req,res,config,params}) => {
+    savedEnabled(req,res);const body=onlyKeys(await readJson(req,32768),["event","text","expectVersion"],"new comment");
+    send(res,201,mutateSaved(sessionBoard(config,params[0]),params[1],"add",body));
+  }],
+  ["PATCH", /^\/api\/boards\/([^/]+)\/saved-sessions\/([^/]+)\/comments\/([^/]+)$/, async ({req,res,config,params}) => {
+    savedEnabled(req,res);const body=onlyKeys(await readJson(req,32768),["text","expectVersion"],"edit comment");
+    send(res,200,mutateSaved(sessionBoard(config,params[0]),params[1],"edit",body,params[2]));
+  }],
+  ["DELETE", /^\/api\/boards\/([^/]+)\/saved-sessions\/([^/]+)\/comments\/([^/]+)$/, async ({req,res,config,params}) => {
+    savedEnabled(req,res);const body=onlyKeys(await readJson(req,8192),["expectVersion"],"delete comment");
+    send(res,200,mutateSaved(sessionBoard(config,params[0]),params[1],"delete-comment",body,params[2]));
+  }],
+
+  ["GET", /^\/api\/boards\/([^/]+)\/managed-sessions$/, ({req,res,config,params,managed})=>{
+    managedEnabled(req,res);send(res,200,managed.list(sessionBoard(config,params[0])));
+  }],
+  ["POST", /^\/api\/boards\/([^/]+)\/managed-sessions$/, async ({req,res,config,params,managed})=>{
+    managedEnabled(req,res);const body=onlyKeys(await readJson(req,8192),["runtime","worktreeId"],"new managed session");
+    send(res,201,managed.start(sessionBoard(config,params[0]),body.runtime,body.worktreeId));
+  }],
+  ["POST", /^\/api\/boards\/([^/]+)\/managed-sessions\/([^/]+)\/prompt$/, async ({req,res,config,params,managed})=>{
+    managedEnabled(req,res);const body=onlyKeys(await readJson(req,65536),["text"],"managed prompt");
+    const session=managed.get(sessionBoard(config,params[0]),params[1],true);session.prompt(body.text);send(res,202,session.info());
+  }],
+  ["POST", /^\/api\/boards\/([^/]+)\/managed-sessions\/([^/]+)\/stop$/, async ({req,res,config,params,managed})=>{
+    managedEnabled(req,res);onlyKeys(await readJson(req,8192),[],"stop managed session");
+    const session=managed.get(sessionBoard(config,params[0]),params[1]);session.stop();send(res,202,session.info());
+  }],
+
   // Old-dashboard parity data (read-only, project-level; no public ai-maestro API in 0.6.6).
   ["GET", /^\/api\/roster$/, ({ res, config }) => send(res, 200, aggregateProjects(config, ["agents", "skills"], listRoster))],
-  ["GET", /^\/api\/reports$/, ({ res, config }) => send(res, 200, aggregateProjects(config, ["reports"], (b) => ({ reports: listReports(b) })))],
+  ["GET", /^\/api\/reports$/, ({ res, config }) => {
+    const result = aggregateProjects(config, ["reports"], (b) => ({ reports: listReports(b) }));
+    result.reports.sort(compareReports);
+    send(res, 200, result);
+  }],
   ["GET", /^\/api\/docs$/, ({ res, config }) => send(res, 200, aggregateProjects(config, ["docs"], (b) => ({ docs: listDocs(b) })))],
   ["GET", /^\/api\/boards\/([^/]+)\/roster$/, ({ res, params, config }) => send(res, 200, listRoster(boardById(config, params[0])))],
   ["GET", /^\/api\/boards\/([^/]+)\/reports$/, ({ res, params, config }) => send(res, 200, { reports: listReports(boardById(config, params[0])) })],
@@ -308,10 +407,10 @@ const ROUTES = [
     send(res, 200, activeBoards(config).map((b) => {
       try {
         assertBoardUsable(b);
-        const snapshot = readBoard(b);
+        const snapshot = readBoardSummary(b);
         return {
           id: b.id, key: b.key, name: b.name, label: b.label, status: b.status,
-          mode: config.mode, counts: counts(snapshot.data), version: snapshot.version,
+          mode: config.mode, counts: snapshot.summary.byStatus, version: snapshot.version,
           archiveVersion: snapshot.archiveVersion,
         };
       } catch (e) {
@@ -324,6 +423,16 @@ const ROUTES = [
   ["GET", /^\/api\/boards\/([^/]+)$/, ({ res, params, config }) => {
     const b = boardById(config, params[0]);
     send(res, 200, { id: b.id, name: b.name, ...boardPayload(b) });
+  }],
+
+  ["GET", /^\/api\/boards\/([^/]+)\/active$/, ({ res, params, config }) => {
+    const b = boardById(config, params[0]);
+    send(res, 200, { id: b.id, name: b.name, ...boardPayload(b, { includeArchive: false }) });
+  }],
+
+  ["GET", /^\/api\/boards\/([^/]+)\/history\/([1-9]\d{0,7})$/, ({ res, params, config }) => {
+    const b = boardById(config, params[0]);
+    send(res, 200, archivePayload(b, Number(params[1])));
   }],
 
   ["GET", /^\/api\/boards\/([^/]+)\/version$/, ({ res, params, config }) => {

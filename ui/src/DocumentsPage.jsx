@@ -51,7 +51,7 @@ export function DocumentsPage({ kind, scopeId, title }) {
             onClick={() => setSelected({ project: row.projectId, id: row.id })}>
             {row.project && <span className="operation-project">{row.project.name}</span>}
             <span className="doc-title">{row.title}</span>
-            <span className="doc-meta"><span className={`badge badge-${row.kind}`}>{row.kind === "html" ? "html" : "md"}</span> {row.id}{row.modifiedAt && <> · <time dateTime={row.modifiedAt}>{new Date(row.modifiedAt).toLocaleDateString()}</time></>}</span>
+            <span className="doc-meta"><span className={`badge badge-${row.kind}`}>{row.kind === "html" ? "html" : "md"}</span> {row.id}{kind === "reports" && row.reportDate ? <> · <time dateTime={row.reportDate} title={`File last modified: ${row.modifiedAt}`}>{row.reportDate}{row.reportTime ? ` ${row.reportTime} PT` : ""}</time>{row.reportDateSource === "file-mtime" && <> · file time</>}{row.reportVersion ? ` · v${String(row.reportVersion).padStart(2,"0")}` : ""}</> : row.modifiedAt && <> · <time dateTime={row.modifiedAt}>{new Date(row.modifiedAt).toLocaleDateString()}</time></>}</span>
           </button>
         ))}
       </nav>

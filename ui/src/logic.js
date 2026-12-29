@@ -3,11 +3,11 @@
  */
 // The plan maths is ai-maestro's own (dependency-free) plan-core, the same module its old dashboard
 // imports — so completeness, coverage and initiative progress cannot drift from the CLI's numbers.
-// Deep import because plan-core is not in the package's `exports` (follow-up: ai-maestro to export it); vite bundles it into ui/dist.
+// The public browser-safe export is bundled into ui/dist by Vite.
 import {
   PLAN_SECTIONS, TRACEABLE_PREFIXES, normalisePlan, planCompleteness, planCoverage, planItems,
   initiativeProgress, projectWideProgress,
-} from "../../node_modules/@mychiefmind/ai-maestro/scripts/plan-core.mjs";
+} from "@mychiefmind/ai-maestro/plan-core";
 
 /** Live statuses, in board order (mirrors ai-maestro 0.6.x STATUSES). */
 export const STATUSES = ["backlog", "todo", "in-progress", "review", "blocked", "done"];
@@ -455,7 +455,11 @@ export function planRows(v) {
 
 // ---- Board console (T-014): filters, focus modes, stat counts, epic grouping ----
 
-export const BOARD_FOCUS = Object.freeze(["active", "ready", "gated", "blocked"]);
+export const BOARD_FOCUS = Object.freeze(["active", "in-progress", "review", "ready", "gated", "blocked", "done"]);
+/** Finished statuses in ai-maestro's board schema (all but "done" are archive-only). */
+export const TERMINAL_STATUSES = Object.freeze(["done", "archived", "duplicate", "wont-do"]);
+/** Focus modes that are exactly one status. */
+const STATUS_FOCUS = Object.freeze(["in-progress", "review", "blocked", "done"]);
 export const BOARD_VIEWS = Object.freeze(["columns", "list"]);
 /** URL keys are prefixed so they never collide with the operations filters (q, area, …). */
 export const BOARD_URL_KEYS = Object.freeze({
@@ -477,6 +481,8 @@ export function boardFilterState(search = "") {
   if (!BOARD_VIEWS.includes(out.view)) out.view = "columns";
   if (out.priority && !PRIORITY.includes(out.priority)) out.priority = "";
   if (out.status && !STATUSES.includes(out.status)) out.status = "";
+  // An explicit status replaces the focus mode, so a link cannot combine into a contradiction.
+  if (out.status) out.focus = "active";
   return /** @type {typeof EMPTY_BOARD_FILTERS} */ (out);
 }
 
@@ -513,14 +519,44 @@ export function isReady(t, tickets = []) {
   return (t.depends_on ?? []).every((/** @type {string} */ d) => done.has(d));
 }
 
-/** Stat card counts for the focus modes. @param {any[]} tickets */
-export function boardStats(tickets = []) {
-  return {
-    active: tickets.length,
-    ready: tickets.filter((t) => isReady(t, tickets)).length,
-    gated: tickets.filter(isGated).length,
-    blocked: tickets.filter((t) => t.status === "blocked").length,
-  };
+/** Whether a ticket is still unfinished work. @param {any} t */
+export function isOpen(t) {
+  return !TERMINAL_STATUSES.includes(t?.status);
+}
+
+/**
+ * A project's per-status counts split the way the Active (open) card counts them; terminal
+ * statuses are never open, and only "done" is reported alongside.
+ * @param {Record<string, number> | undefined} c
+ * @returns {{open: number, done: number, byStatus: [string, number][]}} `byStatus` lists open statuses only.
+ */
+export function openCounts(c) {
+  const byStatus = Object.entries(c || {}).filter(([status]) => isOpen({ status }));
+  return { open: total(Object.fromEntries(byStatus)), done: c?.done ?? 0, byStatus };
+}
+
+/** @param {any} t @param {string} focus @param {any[]} tickets */
+function inFocus(t, focus, tickets) {
+  if (STATUS_FOCUS.includes(focus)) return t.status === focus;
+  if (focus === "ready") return isReady(t, tickets);
+  if (focus === "gated") return isOpen(t) && isGated(t);
+  return isOpen(t);
+}
+
+/** The stat card that describes the current view; null when the status filter matches no card. @param {Partial<typeof EMPTY_BOARD_FILTERS>} f */
+export function pressedFocus(f) {
+  if (!f.status) return f.focus || "active";
+  return STATUS_FOCUS.includes(f.status) ? f.status : null;
+}
+
+/**
+ * Stat card counts: what each card would show when clicked, under the other current filters.
+ * @param {any[]} tickets @param {any[]} [epics] @param {Partial<typeof EMPTY_BOARD_FILTERS>} [f]
+ * @returns {Record<string, number>}
+ */
+export function boardStats(tickets = [], epics = [], f = EMPTY_BOARD_FILTERS) {
+  return Object.fromEntries(BOARD_FOCUS.map((focus) =>
+    [focus, filterBoardTickets(tickets, epics, { ...f, focus, status: "" }).length]));
 }
 
 /** Distinct, sorted areas across tickets. @param {any[]} tickets */
@@ -537,9 +573,8 @@ export function filterBoardTickets(tickets = [], epics = [], f = EMPTY_BOARD_FIL
   const needle = String(f.q ?? "").trim().toLowerCase();
   const focus = f.focus || "active";
   return tickets.filter((t) =>
-    (focus !== "ready" || isReady(t, tickets)) &&
-    (focus !== "gated" || isGated(t)) &&
-    (focus !== "blocked" || t.status === "blocked") &&
+    // An explicit status lifts the default open-only view, so "done" can be selected.
+    ((focus === "active" && f.status) || inFocus(t, focus, tickets)) &&
     (!f.status || t.status === f.status) &&
     (!f.priority || t.priority === f.priority) &&
     (!f.area || t.area === f.area) &&
@@ -629,4 +664,28 @@ export function editItemParams(item, draft, fields) {
     if (init) params.initiativeId = init; else params.clearInitiative = true;
   }
   return params;
+}
+
+/**
+ * Carry one saved copy's comment drafts onto a fresh comment list. Drafts are keyed by target:
+ * `new:<event>` or `edit:<comment id>`. A changed edit whose comment is gone becomes a new
+ * comment on the same target (added after any draft already there); an unchanged one is dropped.
+ * @param {Record<string, any>} drafts @param {{id: string}[]} comments
+ */
+export function rebaseCommentDrafts(drafts, comments) {
+  /** @type {Record<string, any>} */
+  const next = {};
+  const lost = [];
+  for (const [target, draft] of Object.entries(drafts)) {
+    if (!draft.id || comments.some((c) => c.id === draft.id)) next[target] = draft;
+    else if (draft.text !== draft.base) lost.push(draft);
+  }
+  for (const { id, base, ...draft } of lost) {
+    const target = `new:${draft.event}`;
+    const existing = next[target];
+    next[target] = existing?.text.trim()
+      ? { ...existing, ...draft, open: existing.open || draft.open, text: `${existing.text}\n\n${draft.text}` }
+      : draft;
+  }
+  return next;
 }

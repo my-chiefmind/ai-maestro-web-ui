@@ -18,6 +18,7 @@ import { EpicsWindow } from "./EpicsWindow.jsx";
 import { ArchiveWindow } from "./ArchiveWindow.jsx";
 import { SpecsWindow } from "./SpecsWindow.jsx";
 import { OperationsWindow } from "./OperationsWindow.jsx";
+import { SessionsPage } from "./SessionsPage.jsx";
 import { RosterPage } from "./RosterPage.jsx";
 import { DocumentsPage } from "./DocumentsPage.jsx";
 import { PlanOverviewPage } from "./PlanOverviewPage.jsx";
@@ -86,7 +87,7 @@ export function App() {
   const loadBoard = useCallback(async (/** @type {string} */ id) => {
     setBoards((b) => ({ ...b, [id]: { ...b[id], loading: true } }));
     try {
-      const data = await api.board(id);
+      const data = await api.activeBoard(id);
       setBoards((b) => ({ ...b, [id]: { data } }));
       return data;
     } catch (e) {
@@ -250,7 +251,7 @@ export function App() {
       case "spec":
         return <SpecWindow key={w.key} {...common} />;
       case "archive":
-        return <ArchiveWindow key={w.key} {...common} state={b} ensureBoard={() => loadBoard(bid)} />;
+        return <ArchiveWindow key={w.key} {...common} boardId={bid} archiveVersion={rail?.find((row) => row.id === bid)?.archiveVersion ?? b?.data?.archiveVersion} />;
       default:
         return <AddBoardWindow key={w.key} {...common} cfg={cfg} onAdded={async (id) => {
           await loadRail();
@@ -288,6 +289,8 @@ export function App() {
           onOpenSpecs={() => open({ type: "specs", boardId: scopeId })}
           onOpenArchive={() => open({ type: "archive", boardId: scopeId })}
           onOpenSpec={(sid) => open({ type: "spec", boardId: scopeId, specId: sid })} />;
+      case "sessions":
+        return <SessionsPage key={scopeId ?? ALL} scopeId={scopeId} title={title} />;
       case "usage":
         return <UsagePage key={scopeId ?? ALL} scopeId={scopeId} title={title} />;
       case "tokens":

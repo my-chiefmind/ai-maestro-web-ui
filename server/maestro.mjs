@@ -7,21 +7,24 @@
  */
 import { createRequire } from "node:module";
 
-export const PEER_RANGE = "^0.6.7";
+const require = createRequire(import.meta.url);
+export const PEER_RANGE = require("../package.json").peerDependencies["@mychiefmind/ai-maestro"];
+const peerMinimum = /^\^0\.(\d+)\.(\d+)$/.exec(PEER_RANGE);
+if (!peerMinimum) throw new Error(`Unsupported AI Maestro peer range: ${PEER_RANGE}.`);
 
-/** True for a kit version inside PEER_RANGE (^0.6.7). */
+/** True for a stable runtime kit version inside the declared zero-major peer range. */
 export function isCompatibleKit(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:\+.*)?$/.exec(String(version));
   if (!match) return false;
   const major = Number(match[1]);
   const minor = Number(match[2]);
   const patch = Number(match[3]);
-  return major === 0 && minor === 6 && patch >= 7;
+  return major === 0 && minor === Number(peerMinimum[1]) && patch >= Number(peerMinimum[2]);
 }
 
 const peerPackage = (() => {
   try {
-    return createRequire(import.meta.url)("@mychiefmind/ai-maestro/package.json");
+    return require("@mychiefmind/ai-maestro/package.json");
   } catch (error) {
     throw new Error(
       `ai-maestro-web-ui requires @mychiefmind/ai-maestro ${PEER_RANGE}, but the peer is not installed.`,
@@ -59,6 +62,25 @@ const boardOptions = (b) => ({ boardPath: b.boardDir });
 export function readBoard(b) {
   return board.readBoard(boardOptions(b));
 }
+
+/**
+ * Prefer the canonical compact public API; older peer kits retain correct full reads. The compact
+ * API gives no counts for a board with validation errors, but that board must stay openable so
+ * its owner can fix it: count its tickets from the full read.
+ */
+export function readBoardSummary(b, api = board) {
+  const compact = api.readBoardSummary?.(boardOptions(b));
+  if (compact?.summary) return compact;
+  const snapshot = api.readBoard(boardOptions(b));
+  const byStatus = Object.create(null);
+  for (const ticket of snapshot.data.tickets ?? []) byStatus[ticket.status] = (byStatus[ticket.status] ?? 0) + 1;
+  return {
+    summary: { byStatus },
+    version: snapshot.version, archiveVersion: snapshot.archiveVersion,
+    errors: snapshot.errors, warnings: snapshot.warnings,
+  };
+}
+
 
 /** Canonical aggregate usage for one registered board. */
 export function readUsage(b) {
@@ -157,7 +179,7 @@ export function readBoardEligibility(b) {
   throw new Error("Project changed repeatedly while loading; refresh to try again.");
 }
 
-export function boardPayload(b) {
+export function boardPayload(b, { includeArchive = true } = {}) {
   const { value, eligibility } = readBoardEligibility(b);
   const verdicts = new Map(eligibility.verdicts.map((verdict) => [verdict.ticketId, verdict]));
   const tickets = (value.data.tickets ?? []).map((ticket) => ({
@@ -167,8 +189,8 @@ export function boardPayload(b) {
   return {
     epics: value.data.epics ?? [],
     tickets,
-    archived: value.archive.tickets ?? [],
-    archivedEpics: value.archive.epics ?? [],
+    ...(includeArchive ? { archived: value.archive.tickets ?? [], archivedEpics: value.archive.epics ?? [] } : {}),
+    archivedCount: (value.archive.tickets ?? []).length,
     version: value.version,
     archiveVersion: value.archiveVersion,
     planVersion: eligibility.planVersion,
@@ -177,6 +199,21 @@ export function boardPayload(b) {
       .filter((ticket) => Array.isArray(ticket.agent_plan))
       .map((ticket) => [ticket.id, ticket.agent_plan])),
   };
+}
+
+/** Stable, bounded newest-first page; archiveVersion prevents mixing snapshots. */
+export function archivePayload(b, page) {
+  const value = readBoard(b);
+  if (value.errors.length) throw new board.BoardValidationError("Invalid board archive.", { errors: value.errors, warnings: value.warnings });
+  const tickets = value.archive.tickets ?? [];
+  const pageSize = 50;
+  const total = tickets.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.min(page, pages);
+  const end = Math.max(0, total - (current - 1) * pageSize);
+  const start = Math.max(0, end - pageSize);
+  return { page: current, pageSize, pages, total, archiveVersion: value.archiveVersion,
+    tickets: tickets.slice(start, end).reverse() };
 }
 
 export function getBoardVersion(b) {

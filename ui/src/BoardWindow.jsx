@@ -7,7 +7,7 @@ import { api, ApiError } from "./api.js";
 import { mergeSearch } from "./shell.js";
 import {
   EMPTY_BOARD_FILTERS, boardAreas, boardFilterParams, boardFilterState, boardInitiatives, boardStats,
-  eligibilityLines, errorLines, filterBoardTickets, groupByStatus, shortVersion,
+  eligibilityLines, errorLines, filterBoardTickets, groupByStatus, pressedFocus, shortVersion,
 } from "./logic.js";
 import "./boardConsole.css";
 
@@ -37,7 +37,7 @@ export function BoardWindow({ title, primary, onClose, state, onReload, onOpenTi
   }, [filters]);
 
   const patchFilters = (/** @type {Record<string, string>} */ patch) => setFilters((f) => ({ ...f, ...patch }));
-  const stats = useMemo(() => boardStats(tickets), [tickets]);
+  const stats = useMemo(() => boardStats(tickets, epics, filters), [tickets, epics, filters]);
   const shown = useMemo(() => filterBoardTickets(tickets, epics, filters), [tickets, epics, filters]);
   const cols = useMemo(() => groupByStatus(shown), [shown]);
 
@@ -123,7 +123,8 @@ export function BoardWindow({ title, primary, onClose, state, onReload, onOpenTi
                       </button>
                     </li>
                   ))}
-                  {c.tickets.length === 0 && <li className="empty">—</li>}
+                  {c.tickets.length === 0 && <li className="empty">{c.status === "done" && pressedFocus(filters) === "active" && stats.done
+                    ? `${stats.done} done, hidden from Active` : "—"}</li>}
                 </ul>
               </section>
             ))}

@@ -184,8 +184,56 @@ export function readDocument(dir, id) {
   return { id, kind, title: documentTitle(kind, content, id), size: stat.size, modifiedAt: stat.mtime.toISOString(), content };
 }
 
+// The date/time encoded in a report filename describes the original reporting
+// instant. Re-editing or copying a dated report must never reorder it.
+const REPORT_ZONE = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+function filenameReportParts(row) {
+  const dates = String(row.id).matchAll(/(?:^|[^0-9])(20\d{2})-?(\d{2})-?(\d{2})(?!\d)(?:-([01]\d|2[0-3])([0-5]\d)(?=[-_.]|$))?/g);
+  for (const m of dates) {
+    const date = `${m[1]}-${m[2]}-${m[3]}`;
+    const stamp = Date.parse(`${date}T00:00:00Z`);
+    if (Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === date) {
+      return { date, time: m[4] ? `${m[4]}:${m[5]}` : null };
+    }
+  }
+  return null;
+}
+function pacificFileParts(row) {
+  const instant = new Date(row.modifiedAt);
+  if (!Number.isFinite(instant.getTime())) return { date: "", time: null };
+  const p = Object.fromEntries(REPORT_ZONE.formatToParts(instant).map(({type,value})=>[type,value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+function reportVersion(row) {
+  return Number(/-v(\d+)\.(?:md|html)$/i.exec(row.id)?.[1] ?? 0);
+}
+export function reportMetadata(row) {
+  const filename = filenameReportParts(row);
+  const { date, time } = filename ?? pacificFileParts(row);
+  return { reportDate: date, reportTime: time, reportVersion: reportVersion(row) || null,
+    reportDateSource: filename ? "filename" : "file-mtime" };
+}
+export function reportDate(row) { return reportMetadata(row).reportDate; }
+export function reportClock(row) { return filenameReportParts(row)?.time ?? null; }
+const stableStringCompare = (a, z) => a < z ? -1 : a > z ? 1 : 0;
+export function compareReports(a, z) {
+  const left = reportMetadata(a), right = reportMetadata(z);
+  // Date-only filenames deliberately follow timed reports on the same day.
+  // Use file mtime as a last tie-break exclusively for genuinely undated files.
+  return right.reportDate.localeCompare(left.reportDate) ||
+    (right.reportTime ?? "").localeCompare(left.reportTime ?? "") ||
+    (right.reportVersion ?? 0) - (left.reportVersion ?? 0) ||
+    (left.reportDateSource === "file-mtime" && right.reportDateSource === "file-mtime"
+      ? String(z.modifiedAt).localeCompare(String(a.modifiedAt)) : 0) ||
+    stableStringCompare(a.project?.id ?? "", z.project?.id ?? "") ||
+    stableStringCompare(a.id, z.id);
+}
 /** @param {{boardDir: string}} b */
-export const listReports = (b) => listDocuments(reportsDir(b)).sort((a, z) => z.modifiedAt.localeCompare(a.modifiedAt) || a.id.localeCompare(z.id));
+export const listReports = (b) => listDocuments(reportsDir(b))
+  .map((row) => ({ ...row, ...reportMetadata(row) })).sort(compareReports);
 /** @param {{boardDir: string}} b @param {string} id */
 export const readReport = (b, id) => readDocument(reportsDir(b), id);
 /** @param {{capsuleDir: string}} b */

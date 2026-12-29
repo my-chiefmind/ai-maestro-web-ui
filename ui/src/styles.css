@@ -233,7 +233,7 @@ code { font-size: 12px; background: var(--panel-2); border: 1px solid var(--hair
 .rail-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-total {
   font: 600 11px var(--mono); color: var(--rail-muted);
-  background: rgba(255,255,255,0.07); border-radius: 999px; padding: 1px 8px; min-width: 24px; text-align: center;
+  background: rgba(255,255,255,0.07); border-radius: 999px; padding: 1px 8px; min-width: 24px; text-align: center; white-space: nowrap;
 }
 .rail-item.is-active .rail-total { color: var(--accent-2); background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .rail-counts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
@@ -622,7 +622,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
   .rail-operations { width: auto; white-space: nowrap; padding: 7px 10px; }
   .rail-list > li { flex: none; }
   .rail-item { width: auto; min-width: 96px; max-width: 180px; padding: 6px 10px; gap: 2px 6px; }
-  .rail-counts { display: none; }
+  .rail-counts .chip:not(.st-done) { display: none; }
   .rail-err { max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rail-foot { padding: 0; margin-left: auto; }
   .desk { padding: 12px; }

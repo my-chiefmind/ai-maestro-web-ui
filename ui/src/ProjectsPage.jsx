@@ -8,7 +8,7 @@ import { useState } from "react";
 import { ApiError } from "./api.js";
 import { projectsApi, isConflict } from "./projectsApi.js";
 import { Window, Notice } from "./Window.jsx";
-import { addBoardMode, errorLines, total } from "./logic.js";
+import { addBoardMode, errorLines, openCounts } from "./logic.js";
 import { projectRows } from "./shell.js";
 import "./projects.css";
 
@@ -51,6 +51,7 @@ export function ProjectsPage({ title, cfg, rail, onAdd, onChanged, onOpenProject
     {rows.length > 0 && <ul className="project-list" aria-label="Registered projects">
       {rows.map((row, i) => {
         const parked = row.status === "parked";
+        const counts = openCounts(row.counts);
         return <li key={row.key} className={`project-row reveal ${parked ? "is-parked" : ""}`} style={{ "--i": i }}>
           <div className="project-main">
             {parked ? <strong className="project-name">{row.label}</strong>
@@ -59,8 +60,9 @@ export function ProjectsPage({ title, cfg, rail, onAdd, onChanged, onOpenProject
             <code className="project-key">{row.key}</code>
             <code className="project-path" title={row.path}>{row.path}</code>
             {!parked && row.counts && <span className="project-counts">
-              {total(row.counts)} tickets
-              {Object.entries(row.counts).map(([s, n]) => <span key={s} className={`chip st-${s}`}>{n} {s}</span>)}
+              {counts.open} open
+              {counts.byStatus.map(([s, n]) => <span key={s} className={`chip st-${s}`}>{n} {s}</span>)}
+              {counts.done > 0 && <span className="chip st-done">{counts.done} done</span>}
             </span>}
             {!parked && row.error && <span className="project-error-text">{row.error}</span>}
           </div>

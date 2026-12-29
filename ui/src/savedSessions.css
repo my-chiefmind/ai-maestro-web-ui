@@ -1,0 +1,19 @@
+/* Saved session copies and comments (T-044). Theme tokens only; the layout reuses sessions.css. */
+.session-views { display:flex; flex-wrap:wrap; gap:6px; padding:12px 16px; border-bottom:1px solid var(--hair); }
+.session-views .btn[aria-pressed="true"] { background:var(--accent-soft); color:var(--ink); border-color:var(--accent); }
+.saved-save { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; font-size:12px; }
+.saved-save .notice { flex-basis:100%; margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.saved-save .btn[aria-disabled="true"],.saved-actions .btn[aria-disabled="true"] { opacity:.45; cursor:not-allowed; }
+.saved-thread { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:0 0 14px; }
+.saved-thread h3,.saved-messages { margin:0; font:700 15px var(--display); }
+.saved-messages { margin:0 0 10px; }
+.saved-thread h4 { margin:0; font:600 12px var(--sans); color:var(--ink-2); }
+.saved-thread p.muted { margin:0; font-size:12px; }
+.saved-thread .notice { margin:0; }
+.session-message .saved-thread { margin:12px 0 0; padding-top:10px; border-top:1px solid var(--hair); }
+.saved-comment { min-width:0; padding:10px 12px; background:var(--panel); border:1px solid var(--hair); border-radius:8px; overflow-wrap:anywhere; }
+.saved-comment pre { background:var(--panel-2); border:1px solid var(--hair); padding:10px; border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; font:12px/1.65 var(--mono); }
+.saved-comment .saved-actions,.saved-comment .saved-editor { margin-top:8px; }
+.saved-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
+.saved-editor { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+.saved-editor textarea { width:100%; }

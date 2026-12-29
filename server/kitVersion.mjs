@@ -1,10 +1,9 @@
 /**
- * kitVersion.mjs — refuse registering a project whose vendored AI Maestro kit is older than
- * this web UI supports. The minimum comes from one source of truth: the
- * @mychiefmind/ai-maestro peerDependency range in this package's package.json.
+ * kitVersion.mjs — refuse registering a project whose vendored AI Maestro capsule is
+ * older than the supported data format. The Hub uses its own installed peer runtime
+ * (validated separately by maestro.mjs), never the project's executable kit.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { HttpError } from "./http.mjs";
 
@@ -23,13 +22,9 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** Lowest version satisfying the peer range (e.g. "^0.6.7" → "0.6.7"). */
+/** Minimum readable/writable capsule format, distinct from the installed runtime peer. */
 export function minimumKitVersion() {
-  const pkg = createRequire(import.meta.url)("../package.json");
-  const range = pkg.peerDependencies?.["@mychiefmind/ai-maestro"];
-  const min = parse(range);
-  if (!min) throw new Error(`Cannot derive a minimum AI Maestro version from peer range "${range}".`);
-  return min.join(".");
+  return "0.6.7";
 }
 
 /**

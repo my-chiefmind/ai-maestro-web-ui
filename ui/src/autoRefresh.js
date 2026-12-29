@@ -34,8 +34,8 @@ export function planRefresh(changed, { cached, dirty }) {
  * Start polling. Pauses while the document is hidden (resuming with an immediate poll),
  * doubles the delay on errors up to `maxIntervalMs`, and stops for good on `stop()`.
  * @param {{
- *   fetchList: () => Promise<Array<{id: string, version?: string}>>,
- *   onChange: (changed: string[], list: Array<{id: string, version?: string}>) => void,
+ *   fetchList: () => Promise<Array<{id: string, version?: string, archiveVersion?: string, error?: string}>>,
+ *   onChange: (changed: string[], list: Array<{id: string, version?: string, archiveVersion?: string, error?: string}>) => void,
  *   intervalMs?: number, maxIntervalMs?: number,
  *   timers?: { setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout },
  *   doc?: { visibilityState: string, addEventListener: Function, removeEventListener: Function } | null,
@@ -65,7 +65,7 @@ export function startBoardPoller({ fetchList, onChange, intervalMs = 5000, maxIn
     try {
       const list = await fetchList();
       if (stopped) return;
-      const next = new Map(list.map((b) => [b.id, b.version]));
+      const next = new Map(list.map((b) => [b.id, JSON.stringify([b.version, b.archiveVersion, b.error])]));
       const changed = changedBoards(last, next);
       last = next;
       delay = intervalMs;

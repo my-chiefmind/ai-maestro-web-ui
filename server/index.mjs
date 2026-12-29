@@ -17,6 +17,7 @@ import { HttpError, WRITE_METHODS, assertJsonContentType, send } from "./http.mj
 import { match } from "./routes.mjs";
 import { toHttp } from "./errors.mjs";
 import { loadConfig, refreshConfig } from "./config.mjs";
+import { ManagedSessions } from "./managedSessions.mjs";
 import { serveStatic, DEFAULT_DIST } from "./static.mjs";
 
 export { loadConfig };
@@ -34,7 +35,8 @@ export function createServer(opts = {}) {
 
   // requireHostHeader off: node would answer a Host-less request with its own 400; the guard
   // below answers it with the same 403 as any other disallowed host.
-  return createHttpServer({ requireHostHeader: false }, async (req, res) => {
+  const managed = opts.managed ?? new ManagedSessions();
+  const server = createHttpServer({ requireHostHeader: false }, async (req, res) => {
     try {
       if (!isAllowedHost(req.headers.host, config.allowedHosts)) {
         throw new HttpError(403, { error: "Host not allowed." });
@@ -50,8 +52,9 @@ export function createServer(opts = {}) {
         return;
       }
       refreshConfig(config);
+      managed.stopInactive?.(config);
       const { handler, params } = match(method, pathname);
-      await handler({ req, res, params, config, generated, selfUpdate });
+      await handler({ req, res, params, config, generated, selfUpdate, managed });
     } catch (e) {
       const { status, body, log: msg } = toHttp(e);
       if (msg) log(`${req.method} ${req.url}: ${msg}`);
@@ -61,4 +64,6 @@ export function createServer(opts = {}) {
       if (!req.complete) req.resume();
     }
   });
+  server.on("close",()=>managed.stopAll());
+  return server;
 }

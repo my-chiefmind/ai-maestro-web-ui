@@ -17,6 +17,11 @@ export class ApiError extends Error {
 }
 
 const SEG = "[^/]+";
+const SESSION_PAGE = new RegExp(`^/boards/[^/?#]+/sessions/[a-f0-9]{32}(?:\\?before=[1-9]\\d{0,14})?$`);
+const SAVED = `^/boards/${SEG}/saved-sessions`;
+const MANAGED = `^/boards/${SEG}/managed-sessions`;
+const MANAGED_ID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const SAVED_ID = "[a-f0-9]{32}-[a-f0-9]{16}";
 /**
  * The structural AC7 guard: every request the UI can make, as (method, path-pattern).
  * `call` throws before touching the network on anything else — so a whole-board PUT
@@ -25,6 +30,20 @@ const SEG = "[^/]+";
  */
 export const ALLOWED = Object.freeze([
   ["GET", /^\/config$/],
+  ["GET", /^\/sessions$/],
+  ["GET", new RegExp(`^/boards/${SEG}/sessions$`)],
+  ["GET", SESSION_PAGE],
+  ["GET", /^\/saved-sessions$/],
+  ["GET", new RegExp(`${SAVED}$`)],
+  ["POST", new RegExp(`${SAVED}$`)],
+  ["GET", new RegExp(`${SAVED}/${SAVED_ID}$`)],
+  ["DELETE", new RegExp(`${SAVED}/${SAVED_ID}$`)],
+  ["POST", new RegExp(`${SAVED}/${SAVED_ID}/comments$`)],
+  ["PATCH", new RegExp(`${SAVED}/${SAVED_ID}/comments/[a-f0-9]{16}$`)],
+  ["DELETE", new RegExp(`${SAVED}/${SAVED_ID}/comments/[a-f0-9]{16}$`)],
+  ["GET", new RegExp(`${MANAGED}$`)],
+  ["POST", new RegExp(`${MANAGED}$`)],
+  ["POST", new RegExp(`${MANAGED}/${MANAGED_ID}/(?:prompt|stop)$`)],
   ["GET", /^\/operations$/],
   ["GET", /^\/usage$/],
   ["GET", /^\/roster$/],
@@ -38,6 +57,8 @@ export const ALLOWED = Object.freeze([
   ["GET", new RegExp(`^/boards/${SEG}/docs/${SEG}$`)],
   ["GET", /^\/boards$/],
   ["GET", new RegExp(`^/boards/${SEG}$`)],
+  ["GET", new RegExp(`^/boards/${SEG}/active$`)],
+  ["GET", new RegExp(`^/boards/${SEG}/history/[1-9]\\d{0,7}$`)],
   ["GET", new RegExp(`^/boards/${SEG}/plan$`)],
   ["PATCH", new RegExp(`^/boards/${SEG}/plan$`)],
   ["GET", new RegExp(`^/boards/${SEG}/specs$`)],
@@ -87,7 +108,9 @@ export function assertAllowed(method, path) {
   }
   let normalised;
   try {
-    normalised = new URL(`/api${path}`, "http://x").pathname;
+    const url = new URL(`/api${path}`, "http://x");
+    // Only the session history position may be a query; anywhere else a "?" is refused.
+    normalised = url.pathname + (m === "GET" && SESSION_PAGE.test(path) ? url.search : "");
   } catch {
     normalised = null;
   }
@@ -149,6 +172,23 @@ const enc = encodeURIComponent;
 
 export const api = {
   config: () => call("/config"),
+  sessions: (id = null) => call(id ? `/boards/${enc(id)}/sessions` : "/sessions"),
+  session: (id, sid, before = null) => call(`/boards/${enc(id)}/sessions/${enc(sid)}${before === null ? "" : `?before=${before}`}`),
+  savedSessions: (/** @type {string | null} */ id = null) => call(id ? `/boards/${enc(id)}/saved-sessions` : "/saved-sessions"),
+  savedSession: (/** @type {string} */ id, /** @type {string} */ sid) => call(`/boards/${enc(id)}/saved-sessions/${enc(sid)}`),
+  saveSession: (/** @type {string} */ id, /** @type {string} */ sessionId) =>
+    call(`/boards/${enc(id)}/saved-sessions`, { method: "POST", json: { sessionId } }),
+  deleteSavedSession: (id, sid, expectVersion) => call(`/boards/${enc(id)}/saved-sessions/${enc(sid)}`, { method: "DELETE", json: { expectVersion } }),
+  addComment: (/** @type {string} */ id, /** @type {string} */ sid, /** @type {number | null} */ event, /** @type {string} */ text, /** @type {string} */ expectVersion) =>
+    call(`/boards/${enc(id)}/saved-sessions/${enc(sid)}/comments`, { method: "POST", json: { event, text, expectVersion } }),
+  editComment: (/** @type {string} */ id, /** @type {string} */ sid, /** @type {string} */ cid, /** @type {string} */ text, /** @type {string} */ expectVersion) =>
+    call(`/boards/${enc(id)}/saved-sessions/${enc(sid)}/comments/${enc(cid)}`, { method: "PATCH", json: { text, expectVersion } }),
+  deleteComment: (/** @type {string} */ id, /** @type {string} */ sid, /** @type {string} */ cid, /** @type {string} */ expectVersion) =>
+    call(`/boards/${enc(id)}/saved-sessions/${enc(sid)}/comments/${enc(cid)}`, { method: "DELETE", json: { expectVersion } }),
+  managedSessions: id => call(`/boards/${enc(id)}/managed-sessions`),
+  startManaged: (id,runtime,worktreeId) => call(`/boards/${enc(id)}/managed-sessions`,{method:"POST",json:{runtime,worktreeId}}),
+  promptManaged: (id,sid,text) => call(`/boards/${enc(id)}/managed-sessions/${enc(sid)}/prompt`,{method:"POST",json:{text}}),
+  stopManaged: (id,sid) => call(`/boards/${enc(id)}/managed-sessions/${enc(sid)}/stop`,{method:"POST",json:{}}),
   operations: () => call("/operations"),
   // Old-dashboard parity data (T-011): per project when `id` is given, aggregate otherwise.
   usage: (/** @type {string | null} */ id = null) => call(id ? `/boards/${enc(id)}/usage` : "/usage"),
@@ -159,6 +199,8 @@ export const api = {
   doc: (/** @type {string} */ id, /** @type {string} */ did) => call(`/boards/${enc(id)}/docs/${enc(did)}`),
   boards: () => call("/boards"),
   board: (/** @type {string} */ id) => call(`/boards/${enc(id)}`),
+  activeBoard: (/** @type {string} */ id) => call(`/boards/${enc(id)}/active`),
+  archivePage: (/** @type {string} */ id, /** @type {number} */ page) => call(`/boards/${enc(id)}/history/${page}`),
   plan: (/** @type {string} */ id) => call(`/boards/${enc(id)}/plan`),
   applyPlan: (/** @type {string} */ id, /** @type {string} */ operation, /** @type {object} */ params, /** @type {string} */ expectVersion) =>
     call(`/boards/${enc(id)}/plan`, { method: "PATCH", json: { operation, params, expectVersion } }),

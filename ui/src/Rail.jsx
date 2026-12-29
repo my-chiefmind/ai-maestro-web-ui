@@ -1,6 +1,6 @@
 /** The rail (dock): every configured board with its counts; a broken board shows its error in place. */
 import { useEffect, useRef, useState } from "react";
-import { formatTokens, total } from "./logic.js";
+import { formatTokens, openCounts } from "./logic.js";
 import { dailyTokens, msToNextUtcDay, queuedProjectTokens, rankTicketsByTokens, tokenWindows, utcDay } from "./overviewTokensApi.js";
 import { TokenTrend } from "./TokenTrend.jsx";
 import { TicketTokenList } from "./TicketTokenList.jsx";
@@ -119,9 +119,9 @@ export function Rail({ rail, error, active, operationsActive, single = false, br
                 aria-current={active === b.id ? "true" : undefined} title={b.name}>
                 <span className="rail-initial" aria-hidden="true">{String(b.name).slice(0, 2)}</span>
                 <span className="rail-name">{b.name}</span>
-                <span className="rail-total" aria-label={`${total(b.counts)} tickets`}>{total(b.counts)}</span>
+                <span className="rail-total">{openCounts(b.counts).open} open</span>
                 <span className="rail-counts">
-                  {["in-progress", "review", "blocked"].map((s) => b.counts?.[s] ? (
+                  {["in-progress", "review", "blocked", "done"].map((s) => b.counts?.[s] ? (
                     <span key={s} className={`chip st-${s}`}>{b.counts[s]} {s}</span>
                   ) : null)}
                 </span>
